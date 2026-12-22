@@ -33,12 +33,11 @@ jobs:
           python3 - <<'PY'
           import gzip
           import hashlib
-          import io
           import json
-          import os
           import posixpath
           import shutil
           import tarfile
+          import traceback
           import zipfile
           from collections import defaultdict
           from pathlib import Path
@@ -62,15 +61,14 @@ jobs:
           MAX_SINGLE_TEXT_BYTES = 2 * 1024 * 1024
           MAX_SINGLE_NESTED_ZIP_BYTES = 600 * 1024 * 1024
           MAX_TOTAL_NESTED_ZIP_READ = 2 * 1024 * 1024 * 1024
-          MAX_TAR_UNCOMPRESSED_BYTES = 120 * 1024 * 1024
-          MAX_FILE_COUNT_PER_ARCHIVE = 100000
+          MAX_TAR_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
+          MAX_TAR_COMPRESSED_BYTES = 40 * 1024 * 1024
+          MAX_FILE_COUNT_PER_ARCHIVE = 150000
 
           def safe_rel(path_str: str) -> str:
               parts = []
               for part in path_str.replace("\\", "/").split("/"):
-                  if part in ("", "."):
-                      continue
-                  if part == "..":
+                  if part in ("", ".", ".."):
                       continue
                   parts.append(part)
               return "/".join(parts)
@@ -93,13 +91,13 @@ jobs:
                   return (2, size, rel_path)
               if low.endswith(".mcfunction"):
                   return (3, size, rel_path)
-              if "/entities/" in f"/{low}" or "/items/" in f"/{low}" or "/blocks/" in f"/{low}":
+              if any(seg in f"/{low}" for seg in ("/entities/", "/items/", "/blocks/", "/functions/", "/recipes/", "/loot_tables/")):
                   return (4, size, rel_path)
+              if "/models/" in f"/{low}" or low.endswith(".geo.json"):
+                  return (6, size, rel_path)
               return (5, size, rel_path)
 
-          for asset in sorted(ASSETS_DIR.iterdir()):
-              if not asset.is_file():
-                  continue
+          def process_asset(asset: Path):
               name = asset.name
               out_dir = OUT_ROOT / name
               out_dir.mkdir(parents=True, exist_ok=True)
@@ -108,10 +106,10 @@ jobs:
 
               if not zipfile.is_zipfile(asset):
                   (out_dir / "summary.md").write_text(
-                      f"# {name}\n\nNot a valid zip archive. Size: {asset_size} bytes\nSHA-256: `{asset_sha}`\n",
+                      f"# {name}\n\nNot a valid zip archive. Size: {asset_size:,} bytes\nSHA-256: `{asset_sha}`\n",
                       encoding="utf-8",
                   )
-                  continue
+                  return
 
               filelist_lines = []
               ext_counts = defaultdict(int)
@@ -119,43 +117,39 @@ jobs:
               top_entries = set()
               manifests = []
               nested_packs = []
-              text_candidates = []  # (rel_path, size, is_priority)
-              nested_read_total = 0
-              file_count = 0
-              total_uncompressed = 0
-              errors = []
-
-              # Extract text blobs lazily by saving archive entry locations or buffering priority/small text
-              tar_path = out_dir / "text_contents.tar.gz"
+              text_candidates = []
               skipped_text = []
-              extracted_text_count = 0
-              extracted_text_bytes = 0
+              errors = []
+              state = {
+                  "nested_read_total": 0,
+                  "file_count": 0,
+                  "total_uncompressed": 0,
+                  "zip_seq": 0,
+              }
 
-              # First pass: walk archives, record metadata, capture manifests & text into temp dir
-              tmp_text_root = Path(f"/tmp/text_{name}")
+              tmp_text_root = Path(f"/tmp/text_{asset_sha[:12]}")
               if tmp_text_root.exists():
                   shutil.rmtree(tmp_text_root)
               tmp_text_root.mkdir(parents=True, exist_ok=True)
 
               def walk_zip(zf: zipfile.ZipFile, prefix: str, depth: int):
-                  nonlocal nested_read_total, file_count, total_uncompressed
                   for info in zf.infolist():
                       if info.is_dir():
                           continue
-                      file_count += 1
-                      if file_count > MAX_FILE_COUNT_PER_ARCHIVE:
+                      state["file_count"] += 1
+                      if state["file_count"] > MAX_FILE_COUNT_PER_ARCHIVE:
                           errors.append(f"Stopped after {MAX_FILE_COUNT_PER_ARCHIVE} files")
                           return
                       inner_clean = safe_rel(info.filename)
                       if not inner_clean:
                           continue
-                      rel = f"{prefix}{inner_clean}" if not prefix else f"{prefix}/{inner_clean}"
+                      rel = f"{prefix}/{inner_clean}" if prefix else inner_clean
                       if depth == 0:
                           top_entries.add(inner_clean.split("/", 1)[0])
                       ext = posixpath.splitext(inner_clean.lower())[1] or "(no_ext)"
                       ext_counts[ext] += 1
                       ext_bytes[ext] += info.file_size
-                      total_uncompressed += info.file_size
+                      state["total_uncompressed"] += info.file_size
                       filelist_lines.append(f"{info.file_size}\t{info.compress_size}\t{rel}")
 
                       if posixpath.basename(inner_clean).lower() == "manifest.json" and info.file_size <= MAX_SINGLE_TEXT_BYTES:
@@ -172,9 +166,10 @@ jobs:
 
                       if ext in NESTED_ZIP_EXTS and depth < MAX_DEPTH:
                           nested_packs.append({"path": rel, "size": info.file_size, "depth": depth + 1})
-                          if info.file_size <= MAX_SINGLE_NESTED_ZIP_BYTES and (nested_read_total + info.file_size) <= MAX_TOTAL_NESTED_ZIP_READ:
-                              nested_read_total += info.file_size
-                              tmp_nested = Path(f"/tmp/nested_{depth}_{file_count}.zip")
+                          if info.file_size <= MAX_SINGLE_NESTED_ZIP_BYTES and (state["nested_read_total"] + info.file_size) <= MAX_TOTAL_NESTED_ZIP_READ:
+                              state["nested_read_total"] += info.file_size
+                              state["zip_seq"] += 1
+                              tmp_nested = Path(f"/tmp/nested_{asset_sha[:8]}_{state['zip_seq']}.zip")
                               try:
                                   with zf.open(info, "r") as src, tmp_nested.open("wb") as dst:
                                       shutil.copyfileobj(src, dst, length=1024 * 1024)
@@ -186,63 +181,81 @@ jobs:
                               finally:
                                   tmp_nested.unlink(missing_ok=True)
                           else:
-                              errors.append(f"skipped nested zip (size cap): {rel} ({info.file_size} bytes)")
+                              errors.append(f"skipped nested zip (size cap): {rel} ({info.file_size:,} bytes)")
                           continue
 
                       if ext in TEXT_EXTS:
                           if info.file_size <= MAX_SINGLE_TEXT_BYTES:
-                              text_candidates.append((rel, info.file_size))
-                              # Save into tmp dir using safe mapped path (avoid '!' collisions with dirs)
-                              out_file = tmp_text_root / rel.replace("!", "__ZIP__")
-                              if not out_file.exists():
-                                  out_file.parent.mkdir(parents=True, exist_ok=True)
-                                  try:
+                              arc_rel = rel.replace("!", "__ZIP__")
+                              out_file = tmp_text_root / arc_rel
+                              try:
+                                  if not out_file.exists():
+                                      out_file.parent.mkdir(parents=True, exist_ok=True)
                                       with zf.open(info, "r") as src, out_file.open("wb") as dst:
                                           shutil.copyfileobj(src, dst)
-                                  except Exception as e:
-                                      errors.append(f"text extract failed for {rel}: {e}")
+                                      text_candidates.append((rel, info.file_size, arc_rel))
+                              except Exception as e:
+                                  errors.append(f"text extract failed for {rel}: {e}")
                           else:
                               skipped_text.append((rel, info.file_size, "too_large"))
 
               with zipfile.ZipFile(asset, "r") as zf:
                   walk_zip(zf, "", 0)
 
-              # Write manifests.json
               (out_dir / "manifests.json").write_text(
                   json.dumps(manifests, ensure_ascii=False, indent=2),
                   encoding="utf-8",
               )
 
-              # Write filelist.txt.gz (always compact and safe)
               with gzip.open(out_dir / "filelist.txt.gz", "wt", encoding="utf-8") as gf:
                   gf.write("uncompressed\tcompressed\tpath\n")
                   for line in filelist_lines:
                       gf.write(line + "\n")
 
-              # Build text_contents.tar.gz respecting budget, prioritized
-              text_candidates.sort(key=priority_key)
+              text_candidates.sort(key=lambda t: priority_key((t[0], t[1])))
+              tar_path = out_dir / "text_contents.tar.gz"
+              extracted_text_count = 0
+              extracted_text_bytes = 0
               with tarfile.open(tar_path, "w:gz") as tf:
-                  for rel, size in text_candidates:
+                  for rel, size, arc_rel in text_candidates:
                       if extracted_text_bytes + size > MAX_TAR_UNCOMPRESSED_BYTES:
                           skipped_text.append((rel, size, "budget_exceeded"))
                           continue
-                      src_file = tmp_text_root / rel.replace("!", "__ZIP__")
+                      src_file = tmp_text_root / arc_rel
                       if src_file.is_file():
-                          tf.add(src_file, arcname=rel.replace("!", "__ZIP__"))
+                          tf.add(src_file, arcname=arc_rel)
                           extracted_text_count += 1
                           extracted_text_bytes += size
 
               tar_gz_size = tar_path.stat().st_size if tar_path.exists() else 0
+              if tar_gz_size > MAX_TAR_COMPRESSED_BYTES:
+                  # Rebuild with a tighter uncompressed cap so git push stays well under GitHub limits
+                  ratio = MAX_TAR_COMPRESSED_BYTES / tar_gz_size
+                  tight_cap = int(extracted_text_bytes * ratio * 0.85)
+                  extracted_text_count = 0
+                  extracted_text_bytes = 0
+                  skipped_text = [s for s in skipped_text if s[2] != "budget_exceeded"]
+                  with tarfile.open(tar_path, "w:gz") as tf:
+                      for rel, size, arc_rel in text_candidates:
+                          if extracted_text_bytes + size > tight_cap:
+                              skipped_text.append((rel, size, "compressed_cap_exceeded"))
+                              continue
+                          src_file = tmp_text_root / arc_rel
+                          if src_file.is_file():
+                              tf.add(src_file, arcname=arc_rel)
+                              extracted_text_count += 1
+                              extracted_text_bytes += size
+                  tar_gz_size = tar_path.stat().st_size if tar_path.exists() else 0
+
               shutil.rmtree(tmp_text_root, ignore_errors=True)
 
-              # Write summary.md
               lines = [
                   f"# {name}",
                   "",
                   f"- Archive size: {asset_size:,} bytes ({asset_size / (1024*1024):.2f} MiB)",
                   f"- SHA-256: `{asset_sha}`",
-                  f"- Total files (including nested): {file_count:,}",
-                  f"- Total uncompressed bytes: {total_uncompressed:,} ({total_uncompressed / (1024*1024):.2f} MiB)",
+                  f"- Total files (including nested): {state['file_count']:,}",
+                  f"- Total uncompressed bytes: {state['total_uncompressed']:,} ({state['total_uncompressed'] / (1024*1024):.2f} MiB)",
                   f"- Extracted text files: {extracted_text_count:,} ({extracted_text_bytes / (1024*1024):.2f} MiB uncompressed, {tar_gz_size / (1024*1024):.2f} MiB tar.gz)",
                   f"- Skipped text files: {len(skipped_text):,}",
                   f"- Top-level entries: {', '.join(sorted(top_entries))}",
@@ -294,6 +307,16 @@ jobs:
                       lines.append(f"- {err}")
 
               (out_dir / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+          for asset in sorted(ASSETS_DIR.iterdir()):
+              if not asset.is_file():
+                  continue
+              try:
+                  process_asset(asset)
+              except Exception:
+                  err_dir = OUT_ROOT / asset.name
+                  err_dir.mkdir(parents=True, exist_ok=True)
+                  (err_dir / "error.log").write_text(traceback.format_exc(), encoding="utf-8")
 
           print("=== Output sizes ===")
           for p in sorted(OUT_ROOT.rglob("*")):
