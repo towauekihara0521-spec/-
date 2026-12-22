@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Merge Hakkai-Complete-v2.3.13.mcaddon and Tengai-v2.2.8.mcaddon into
-Hakkai-Tengai-Merged-v2.4.0.mcaddon with zero terrain destruction, no terrain
+Hakkai-Tengai-Merged-v2.4.1.mcaddon with zero terrain destruction, no terrain
 protection items, Rift Breach & Skyfall Crystal events, linked difficulty,
 and upgraded custom dimension terrain & structures.
 
@@ -191,6 +191,16 @@ def validate_merged(bp: Path, rp: Path, check_all_js=False):
     han = json.loads((bp / 'entities/han_siege.json').read_text(encoding='utf-8'))
     assert 'minecraft:break_blocks' not in han['minecraft:entity']['components'], 'han_siege break_blocks must be removed'
 
+
+    # 2b. Verify all 8 guardians are scaled to 3x3x3
+    for i in range(8):
+        g = json.loads((bp / f'entities/guardian_{i}.json').read_text(encoding='utf-8'))
+        gc = g['minecraft:entity']['components']
+        cb = gc.get('minecraft:collision_box', {})
+        sc = gc.get('minecraft:scale', {}).get('value', 1.0)
+        assert cb.get('width') == 3.0 and cb.get('height') == 3.0, f'guardian_{i} collision_box not 3x3: {cb}'
+        assert sc >= 1.9, f'guardian_{i} scale too small: {sc}'
+
     # 3. Check texture JSONs & manifests
     for j in [bp / 'manifest.json', rp / 'manifest.json', rp / 'textures/item_texture.json', rp / 'textures/terrain_texture.json']:
         json.loads(j.read_text(encoding='utf-8'))
@@ -213,6 +223,10 @@ def validate_merged(bp: Path, rp: Path, check_all_js=False):
             bp / 'scripts/realm_blueprint.js',
             bp / 'scripts/realm_strongholds.js',
             bp / 'scripts/seeded_worlds.js',
+            bp / 'scripts/sky_realm_safety.js',
+            bp / 'scripts/realm_loot.js',
+            bp / 'scripts/industry_guide.js',
+            bp / 'scripts/realm_outposts.js',
             *list((bp / 'scripts/tengai').rglob('*.js')),
         ]
         failed = []
@@ -244,7 +258,7 @@ def main():
     ap.add_argument('--hakkai-mcaddon', type=Path)
     ap.add_argument('--tengai-mcaddon', type=Path)
     ap.add_argument('--overlay', type=Path, default=Path(__file__).parent / 'merged_overlay')
-    ap.add_argument('--out', type=Path, default=Path('Hakkai-Tengai-Merged-v2.4.0.mcaddon'))
+    ap.add_argument('--out', type=Path, default=Path('Hakkai-Tengai-Merged-v2.4.1.mcaddon'))
     ap.add_argument('--check-all-js', action='store_true')
     ap.add_argument('--no-zip', action='store_true', help='Skip zipping .mcaddon (for fast local validation)')
     args = ap.parse_args()
@@ -346,8 +360,8 @@ def main():
         # Pack BP & RP into .mcpack inside .mcaddon
         pack_stage = tmp / 'pack_stage'
         pack_stage.mkdir()
-        bp_mcpack = pack_stage / 'Hakkai-Tengai-Merged-v2.4.0-BP.mcpack'
-        rp_mcpack = pack_stage / 'Hakkai-Tengai-Merged-v2.4.0-RP.mcpack'
+        bp_mcpack = pack_stage / 'Hakkai-Tengai-Merged-v2.4.1-BP.mcpack'
+        rp_mcpack = pack_stage / 'Hakkai-Tengai-Merged-v2.4.1-RP.mcpack'
         zip_dir(m_bp, bp_mcpack)
         zip_dir(m_rp, rp_mcpack)
         args.out.parent.mkdir(parents=True, exist_ok=True)

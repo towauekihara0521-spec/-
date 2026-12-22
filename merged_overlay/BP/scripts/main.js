@@ -56,7 +56,7 @@ import { createKingdomWorks } from './kingdom_works.js';
 import { kingdomManage } from './kingdom_manage.js';
 import { createSurfaceFrontier, KINGDOM_BONUS, PERSONAL_KEY as FRONTIER_PERSONAL_KEY, readPersonal as readFrontierPersonal, clearedKinds as frontierClearedKinds } from './surface_frontier.js';
 import { hash32 } from './surface_frontier_plan.js';
-import { createSkySafety, SKY_REALM } from './sky_realm_safety.js';
+import { createSkySafety, realmIndexOf } from './sky_realm_safety.js';
 import { setupNineWorldWar, WORLD_WAR_NAMES, WORLD_WAR_FACTION_NAMES, worldWarSummary, warReady, industryTier, INDUSTRY_THRESHOLDS } from './nine_world_war.js';
 import { workshopOf, workshopContribution } from './workshop.js';
 import { countersOf,bumpCounter,walletOf,saveWallet,awardShards,payFor,payShards,recordMutantKill,checkAchievements,campaignLines } from './progress.js';
@@ -4628,7 +4628,7 @@ async function villageGuide(p){
 }
 async function industrialGuide(p){
  while(p.isValid){
-  const chosen=await guideSelect(p,'§6工業ガイド本','§7章を選んでください。工業の追加や変更に合わせて内容を更新します。',INDUSTRY_CHAPTERS.map(([title])=>[title,itemTexture('industrial_guide')]));
+  const chosen=await guideSelect(p,'§6工業ガイド本','§e基本ルール：西(X−)＝入力樽 ／ 東(X＋)＝出力樽 ／ 軸＝動力源と接続\n§7初めての方は「① 3分でわかる工業スタート」からご覧ください。',INDUSTRY_CHAPTERS.map(([title])=>[title,itemTexture('industrial_guide')]));
   if(chosen.closed||chosen.back)return;
   const chapter=INDUSTRY_CHAPTERS[chosen.index];if(!chapter)return;
   const action=await form(p,`§6${chapter[0]}`,chapter[1],[['§b章一覧に戻る'],['§8本を閉じる']]);
@@ -6208,15 +6208,75 @@ safeSub('world','after','playerInteractWithBlock',e=>{
    });
  }
 });
+const REALM_LABELS=['始まりの草原','霧の森','砂の回廊','氷の鏡湖','雷の断崖','闇の地下庭園','空の浮島群','時の終着駅'];
+function dimLabel(id){
+ if(id==='minecraft:overworld')return '地上世界';
+ if(id==='minecraft:nether')return 'ネザー';
+ if(id==='minecraft:the_end')return 'エンド';
+ const r=realmIndexOf(id);if(r>=0)return REALM_LABELS[r]??`第${r+1}界`;
+ return id;
+}
+async function returnRealmSpawn(p,realmIdx){
+ if(!p?.isValid)return;
+ const s=state(p);if(s.busy)return;
+ const site=places[realmIdx===0?0:realmIdx+1]??places[0];
+ const d=world.getDimension(dimID(site.dim)),dest=coords(site);
+ s.busy=true;
+ try{
+  await loaded(d,{x:dest.x-6,y:dest.y-6,z:dest.z-6},{x:dest.x+6,y:dest.y+6,z:dest.z+6},async()=>{
+   if(!p.isValid)return;
+   let at=safeNear(d,dest);
+   if(!at){
+    const above=d.getTopmostBlock({x:Math.floor(dest.x),z:Math.floor(dest.z)});
+    if(above)at=safeNear(d,{...above.location,y:above.y+1});
+   }
+   const target=at??{x:dest.x+0.5,y:Math.max(80,dest.y+2),z:dest.z+0.5};
+   p.tryTeleport(target,{dimension:d,checkForBlocks:false});
+   try{p.addEffect('slow_falling',100,{amplifier:0,showParticles:false});}catch{}
+   s.arrival=system.currentTick+45;
+   notice(p,`§b奈落から引き上げられ、${site.name}のスポーン地点へ戻りました`);
+   await timed(()=>{},6);
+  });
+ }catch(err){if(p.isValid)notice(p,'§eスポーン地点へ戻れませんでした。もう一度お試しください');report('奈落落下救済',err);}
+ finally{s.busy=false;}
+}
+async function returnToDeath(p){
+ const s=state(p);if(s.busy||!p.isValid)return;
+ if(system.currentTick<s.arrival){notice(p,'§e風が静まるまで待ってね');return;}
+ const saved=parsePoint(p,'last_death_v1');
+ if(!saved){notice(p,'§eまだ死亡地点が記録されていません');return;}
+ let d;try{d=world.getDimension(saved.id);}catch{notice(p,'§e記録されたディメンションを開けませんでした');return;}
+ s.busy=true;
+ try{
+  await loaded(d,{x:saved.x-6,y:Math.max(-64,saved.y-6),z:saved.z-6},{x:saved.x+6,y:Math.min(319,saved.y+6),z:saved.z+6},async()=>{
+   if(!p.isValid)return;
+   let at=saved.y>-62?safeNear(d,saved):undefined;
+   if(!at){
+    const above=d.getTopmostBlock({x:Math.floor(saved.x),z:Math.floor(saved.z)});
+    if(above)at=safeNear(d,{...above.location,y:above.y+1});
+   }
+   const target=at??{x:saved.x+0.5,y:Math.max(-60,saved.y+1),z:saved.z+0.5};
+   if(!p.tryTeleport(target,{dimension:d,checkForBlocks:false})){notice(p,'§e死亡地点へ移動できませんでした');return;}
+   try{p.addEffect('slow_falling',80,{amplifier:0,showParticles:false});}catch{}
+   s.arrival=system.currentTick+45;
+   notice(p,`§d最後に死んだ場所（${dimLabel(saved.id)} ${Math.floor(saved.x)}, ${Math.floor(saved.y)}, ${Math.floor(saved.z)}）へワープしました`);
+   await timed(()=>{},6);
+  });
+ }catch(err){if(p.isValid)notice(p,'§e死亡地点へ戻れませんでした。もう一度お試しください');report('死亡地点ワープ',err);}
+ finally{s.busy=false;}
+}
 async function returnMenu(p){
- const ix=await form(p,'風見の帰還石','安全な足場が確認できる場合だけ移動します。',[
-   ['風見台へ',itemTexture('return_stone')],['最後に登録されたベッドへ','textures/ui/hakkai_return_bed'],['自分の登録地点へ','textures/ui/hakkai_return_home'],['元の世界へ戻る','textures/ui/hakkai_return_world'],['旅の地図を開く','textures/ui/hakkai_return_map'],['八界へ渡る',itemTexture('return_stone')]
+ const lastDeath=parsePoint(p,'last_death_v1');
+ const deathNote=lastDeath?`\n§7死亡地点：${dimLabel(lastDeath.id)} (${Math.floor(lastDeath.x)}, ${Math.floor(lastDeath.y)}, ${Math.floor(lastDeath.z)})`:'\n§7死亡地点：未記録';
+ const ix=await form(p,'風見の帰還石',`安全な足場が確認できる場合だけ移動します。${deathNote}`,[
+   ['風見台へ',itemTexture('return_stone')],['最後に登録されたベッドへ','textures/ui/hakkai_return_bed'],['自分の登録地点へ','textures/ui/hakkai_return_home'],['元の世界へ戻る','textures/ui/hakkai_return_world'],['旅の地図を開く','textures/ui/hakkai_return_map'],['八界へ渡る',itemTexture('return_stone')],['§c最後に死んだ場所へ','textures/ui/hakkai_return_world']
  ]);
  if(ix===0)return arrive(p,places[0]);if(ix===1)return returnNatural(p,'bed');
  if(ix===2){if(!parsePoint(p,'home_point'))return notice(p,'§e先にガイド本の設定で位置を登録してね');return returnNatural(p,'home_point');}
  if(ix===3)return returnNatural(p,'overworld_point');
  if(ix===4)return map(p);
  if(ix===5)return realmList(p);
+ if(ix===6)return returnToDeath(p);
 }
 function menu(p,fn){
  const s=state(p);if(s.menu||s.busy)return;
@@ -6775,7 +6835,7 @@ async function realmMonumentsMenu(p){
  return realmRelicsCache?realmRelicsCache.journal(p):simple(p,'八界の大遺構','準備中です。少し待ってから開いてください。');
 }
 function surfaceFrontierSystem(){
- if(surfaceFrontierStarted)return;surfaceFrontierStarted=true;skySafety=createSkySafety({notice,report});
+ if(surfaceFrontierStarted)return;surfaceFrontierStarted=true;skySafety=createSkySafety({notice,report,onVoidReturn:returnRealmSpawn});
  let seedText='0';try{seedText=String(world.seed??'0');}catch{}
  surfaceFrontierCache=createSurfaceFrontier({world,system,seed:hash32(0,seedText),resolve:id=>BlockPermutation.resolve(id),form,notice,report,
   tell:(d,l,msg)=>{try{for(const p of d.getPlayers({location:l,maxDistance:96}))if(p.isValid)p.sendMessage(msg);}catch{}},
@@ -6783,7 +6843,7 @@ function surfaceFrontierSystem(){
  system.runInterval(()=>{
   const t=system.currentTick;surfaceFrontierCache.tick(t);
   if(t%2)return;
-  for(const p of world.getAllPlayers()){if(!p.isValid)continue;const id=p.dimension.id;if(id==='minecraft:overworld')surfaceFrontierCache.playerTick(p,t);else if(id===SKY_REALM)skySafety.tick(p,t);}
+  for(const p of world.getAllPlayers()){if(!p.isValid)continue;const id=p.dimension.id;if(id==='minecraft:overworld')surfaceFrontierCache.playerTick(p,t);else if(realmIndexOf(id)>=0)skySafety.tick(p,t);}
  },1);
 }
 // Ship cannon block: faces where the placer looks; sneak-touch turns it,
@@ -7227,7 +7287,7 @@ safeSub('world','after','entityDie',e=>{surfaceFrontierCache?.onDeath(e.deadEnti
 // check in the controller still protects older API versions.
 try{world.afterEvents.playerHotbarSelectedSlotChange?.subscribe(({player})=>{handTiming?.clear(player.id);combatResonance?.clear(player.id);combatGuard?.invalidate(player.id);combatParry?.clear(player.id);combatCharge?.clear(player.id);weaponTrace?.clear(player.id);actionCombat?.invalidate(player.id);});}catch{}
 try{world.afterEvents.playerDimensionChange?.subscribe(({player})=>{handTiming?.clear(player.id);combatResonance?.clear(player.id);combatGuard?.invalidate(player.id);combatRoll?.clear(player.id);combatParry?.clear(player.id);airDash?.clear(player.id);airStrike?.clear(player.id);combatUltimate?.invalidate(player.id);combatCharge?.clear(player.id);weaponTrace?.clear(player.id);bowTrail?.clear(player.id);actionCombat?.invalidate(player.id);});}catch{}
-safeSub('world','after','entityDie',({deadEntity})=>{if(deadEntity?.typeId==='minecraft:player'){if(typeof warFirearms!=='undefined')warFirearms.clear(deadEntity);handTiming?.clear(deadEntity.id);customShield.clear(deadEntity.id);wardenBoss?.clearMusic(deadEntity.id);combatResonance?.clear(deadEntity.id);combatGuard?.clear(deadEntity.id);combatRoll?.clear(deadEntity.id);combatParry?.clear(deadEntity.id);airDash?.clear(deadEntity.id);airStrike?.clear(deadEntity.id);combatUltimate?.clear(deadEntity.id);combatCharge?.clear(deadEntity.id);weaponTrace?.clear(deadEntity.id);bowTrail?.clear(deadEntity.id);actionCombat?.clear(deadEntity.id);}});
+safeSub('world','after','entityDie',({deadEntity})=>{if(deadEntity?.typeId==='minecraft:player'){try{const dp=point(deadEntity);property(deadEntity,'last_death_v1',JSON.stringify(dp));deadEntity.sendMessage(`§7[風見の帰還石] 死亡地点（${dimLabel(dp.id)} ${Math.floor(dp.x)}, ${Math.floor(dp.y)}, ${Math.floor(dp.z)}）を記録しました。帰還石から戻れます。`);}catch{} if(typeof warFirearms!=='undefined')warFirearms.clear(deadEntity);handTiming?.clear(deadEntity.id);customShield.clear(deadEntity.id);wardenBoss?.clearMusic(deadEntity.id);combatResonance?.clear(deadEntity.id);combatGuard?.clear(deadEntity.id);combatRoll?.clear(deadEntity.id);combatParry?.clear(deadEntity.id);airDash?.clear(deadEntity.id);airStrike?.clear(deadEntity.id);combatUltimate?.clear(deadEntity.id);combatCharge?.clear(deadEntity.id);weaponTrace?.clear(deadEntity.id);bowTrail?.clear(deadEntity.id);actionCombat?.clear(deadEntity.id);}});
 safeSub('world','before','playerInteractWithEntity',e=>{
  const p=e.player;
  if(typeof VISIT_TYPE!=='undefined'&&e.target.typeId===VISIT_TYPE){e.cancel=true;if(typeof merchantVisit!=='undefined'&&merchantVisit.canInteract(p,e.target)){const target=e.target;menu(p,p=>merchantVisit.trade(p,target));}return;}

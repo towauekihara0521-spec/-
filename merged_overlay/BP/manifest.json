@@ -2,29 +2,29 @@
   "format_version": 2,
   "header": {
     "name": "8界風記＋天蓋戦争 統合版｜ビヘイビア",
-    "description": "8界風記 v2.3.13 と 天蓋戦争 v2.2.8 の統合版（v2.4.0）。地形破壊・結界アイテムを廃止し、裂け目の襲撃・天落の結晶・八界難易度連動・カスタム次元地形と構造物の刷新を収録。",
+    "description": "8界風記 v2.3.13 と 天蓋戦争 v2.2.8 の統合版（v2.4.1）。地形破壊・結界アイテムを廃止し、裂け目の襲撃・天落の結晶・八界難易度連動・カスタム次元地形と構造物の刷新を収録。",
     "uuid": "3bf93d37-1da0-4832-acf2-051c3a37898a",
-    "version": [2, 4, 0],
+    "version": [2, 4, 1],
     "min_engine_version": [1, 26, 60]
   },
   "modules": [
     {
       "type": "data",
       "uuid": "a9a5e09a-87e6-494e-9277-e475ebb24d01",
-      "version": [2, 4, 0]
+      "version": [2, 4, 1]
     },
     {
       "type": "script",
       "language": "javascript",
       "uuid": "240e74f2-345c-44ba-a38b-fd5f78d5c242",
-      "version": [2, 4, 0],
+      "version": [2, 4, 1],
       "entry": "scripts/main.js"
     }
   ],
   "dependencies": [
     {
       "uuid": "264d2bb6-d9e8-4ed4-9e39-96c2307a7a04",
-      "version": [2, 4, 0]
+      "version": [2, 4, 1]
     },
     {
       "module_name": "@minecraft/server",

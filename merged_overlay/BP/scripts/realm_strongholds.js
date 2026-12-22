@@ -99,6 +99,68 @@ function bowl(K,P,R0,T,{square=false,wallH=4}={}){
 
 // ---- 系統ごとの建て方 ------------------------------------------------------
 // どれも (K,P,rand,V) を受け取り {H,boss:{u,v,y},ruin?} を返す。plaza は呼び出し側。
+// 村の周囲を囲む凝った城壁（幅3マス・高さ15マス・基礎スカート・矢狭間・胸壁・隅塔・門楼・照明付き）
+function castleWall(K,P,hu,hv){
+ const H=15, T=3, top=H;
+ const u0=-hu, u1=hu, v0=-hv, v1=hv;
+ // 基礎スカート（斜面で浮かないよう y=-5..0 まで固める）
+ K.frame(u0,u1,v0,v1,-5,0,P.dark,T);
+ // 重厚な台座（y=1..2）
+ K.frame(u0,u1,v0,v1,1,2,P.dark,T);
+ // 主壁（y=3..11、幅3マス）
+ K.frame(u0,u1,v0,v1,3,11,P.wall,T);
+ // 装飾の帯（中段 y=6 と上端 y=11）
+ K.frame(u0,u1,v0,v1,6,6,P.trim,T);
+ K.frame(u0,u1,v0,v1,11,11,P.trim,T);
+ // 城壁上の歩廊（幅3マス、y=12）
+ K.frame(u0,u1,v0,v1,12,12,P.floor,T);
+ // 外側・内側の胸壁と凸凹の狭間（高さ15マスまで）
+ K.frame(u0,u1,v0,v1,13,13,P.alt,1);
+ K.crenel(u0,u1,v0,v1,14,P.wall);
+ K.crenel(u0,u1,v0,v1,15,P.trim);
+ // 内側の低い手すり
+ K.frame(u0+2,u1-2,v0+2,v1-2,13,13,P.alt,1);
+ // 矢狭間（外周壁に4マス間隔）と壁沿いの灯り
+ for(let u=u0+6;u<=u1-6;u+=6){
+  for(const vv of [v0,v1]){
+   K.box(u,u,vv,vv,7,9,P.glass);
+   const inner=vv===v0?vv+2:vv-2;
+   K.box(u,u,inner,inner,14,14,P.light);
+  }
+ }
+ for(let v=v0+6;v<=v1-6;v+=6){
+  for(const uu of [u0,u1]){
+   K.box(uu,uu,v,v,7,9,P.glass);
+   const inner=uu===u0?uu+2:uu-2;
+   K.box(inner,inner,v,v,14,14,P.light);
+  }
+ }
+ // 四隅の円形見張り塔（高さ18＋屋根）
+ for(const [cu,cv] of [[u0+1,v0+1],[u1-1,v0+1],[u0+1,v1-1],[u1-1,v1-1]]){
+  K.cyl(cu,cv,4,-5,0,P.dark);
+  roundTower(K,P,cu,cv,4,17,{roof:'cone',door:false});
+  K.box(cu,cu,cv,cv,19,19,P.light);
+ }
+ // 南側の正門（大門楼：幅5×高さ6のアーチ開口＋双塔＋橋＋灯り）
+ K.box(-2,2,v0-1,v0+T,1,6,AIR);
+ K.box(-3,3,v0,v0+T-1,7,7,P.trim);
+ K.box(-3,3,v0,v0+T-1,13,15,P.wall);
+ K.crenel(-3,3,v0,v0+T-1,16,P.trim);
+ K.box(-4,-4,v0-1,v0+T,1,16,P.alt);
+ K.box(4,4,v0-1,v0+T,1,16,P.alt);
+ K.box(-4,-4,v0-1,v0-1,17,17,P.light);
+ K.box(4,4,v0-1,v0-1,17,17,P.light);
+ K.box(0,0,v0-1,v0-1,8,8,P.light);
+ // 北・東・西の通用門（幅3×高さ4）
+ K.box(-1,1,v1-T+1,v1+1,1,4,AIR);
+ K.box(-2,2,v1-T+1,v1,5,5,P.trim);
+ K.box(u0-1,u0+T-1,-1,1,1,4,AIR);
+ K.box(u0,u0+T-1,-2,2,5,5,P.trim);
+ K.box(u1-T+1,u1+1,-1,1,1,4,AIR);
+ K.box(u1-T+1,u1,-2,2,5,5,P.trim);
+ return top;
+}
+
 const BUILD={
  tower(K,P,R,V){
   let top,boss={u:0,v:-V.r-5,y:1};
@@ -353,33 +415,34 @@ const BUILD={
   const pick=(i,a,b)=>a+Math.floor(R(i)*(b-a+1));
   switch(V.form){
    case 'ring':{for(let i=0;i<8;i++){const a=i/8*TAU,u=Math.round(Math.cos(a)*18),v=Math.round(Math.sin(a)*18);house(K,P,u,v,3,3,4,{door:Math.abs(u)>Math.abs(v)?(u>0?'u-':'u+'):(v>0?'v-':'v+'),barrel:i%3===0});}
-    roundTower(K,P,0,0,4,14,{roof:'cone'});return {H:24,boss:{u:0,v:-9,y:1}};}
+    roundTower(K,P,0,0,4,14,{roof:'cone'});castleWall(K,P,28,28);return {H:28,boss:{u:0,v:-9,y:1}};}
    case 'towers':{for(const [u,v] of [[-14,-12],[14,-12],[-14,10],[2,14],[14,10]])house(K,P,u,v,4,3,4,{barrel:true});
-    for(const [u,v] of [[-20,0],[20,0]])roundTower(K,P,u,v,4,18,{roof:'cone'});K.frame(-26,26,-20,20,1,3,P.wall);K.box(-1,1,-20,-20,1,3,AIR);return {H:28,boss:{u:0,v:0,y:1}};}
+    for(const [u,v] of [[-20,0],[20,0]])roundTower(K,P,u,v,4,18,{roof:'cone'});castleWall(K,P,30,26);return {H:30,boss:{u:0,v:0,y:1}};}
    case 'square':{K.box(-18,18,-18,18,0,0,P.trim);K.box(-14,14,-14,14,0,0,P.floor);K.cyl(0,0,4,1,2,P.alt,1);K.box(0,0,0,0,1,4,P.alt);K.box(0,0,0,0,5,5,P.light);
     for(const [u,v] of [[-12,-12],[12,-12],[-12,12],[12,12]]){K.box(u-2,u-2,v-2,v-2,1,3,FENCE);K.box(u+2,u+2,v-2,v-2,1,3,FENCE);K.box(u-2,u-2,v+2,v+2,1,3,FENCE);K.box(u+2,u+2,v+2,v+2,1,3,FENCE);K.box(u-3,u+3,v-3,v+3,4,4,WOOL);K.barrel(u,v,1,'landmark');}
-    return {H:8,boss:{u:0,v:-7,y:1}};}
+    castleWall(K,P,24,24);return {H:26,boss:{u:0,v:-7,y:1}};}
    case 'market':{K.box(-24,24,-3,3,0,0,P.trim);const cols=[M('red_wool'),M('yellow_wool'),M('blue_wool'),WOOL];
     for(let i=0;i<8;i++){const u=-21+i*6,v=i%2?8:-8;K.box(u-2,u-2,v-2,v-2,1,3,FENCE);K.box(u+2,u+2,v-2,v-2,1,3,FENCE);K.box(u-2,u-2,v+2,v+2,1,3,FENCE);K.box(u+2,u+2,v+2,v+2,1,3,FENCE);K.box(u-3,u+3,v-3,v+3,4,4,cols[i%4]);if(i%2===0)K.barrel(u,v,1,'landmark');}
-    house(K,P,0,16,6,4,6,{barrel:true});return {H:14,boss:{u:0,v:0,y:1}};}
+    house(K,P,0,16,6,4,6,{barrel:true});castleWall(K,P,30,26);return {H:26,boss:{u:0,v:0,y:1}};}
    case 'forge':{for(const [u,v] of [[-12,-10],[12,-10],[-12,10],[12,10]]){house(K,P,u,v,5,4,5,{barrel:true});K.box(u+3,u+4,v+2,v+3,1,11,P.dark);K.box(u-3,u-3,v,v,1,1,M('blast_furnace'));}
-    K.box(-3,3,-3,3,0,0,P.dark);K.box(0,0,0,0,1,1,M('smithing_table'));return {H:12,boss:{u:0,v:-5,y:1}};}
+    K.box(-3,3,-3,3,0,0,P.dark);K.box(0,0,0,0,1,1,M('smithing_table'));castleWall(K,P,24,22);return {H:26,boss:{u:0,v:-5,y:1}};}
    case 'graves':{for(let u=-18;u<=18;u+=4)for(let v=-16;v<=-4;v+=4){K.box(u,u,v,v,1,2,P.alt);K.box(u,u,v-1,v-1,0,0,P.earth);}
     K.frame(-7,7,4,14,1,7,P.wall);K.box(-7,7,4,14,8,8,P.alt);K.box(-1,1,4,4,1,4,AIR);K.pyr(0,9,7,5,9,P.roof,1);K.box(-1,1,9,11,1,1,P.trim);
     K.barrel(0,12,1,'relic');K.barrel(4,10,1,'relic');return {H:16,boss:{u:0,v:0,y:1}};}
    case 'street':{K.box(-26,26,-2,2,0,0,P.trim);for(let i=0;i<5;i++){const u=-22+i*11;house(K,P,u,-8,4,4,5,{door:'v+',barrel:i%2===0});house(K,P,u,8,4,4,5,{door:'v-',barrel:i%2===1});}
-    return {H:12,boss:{u:0,v:0,y:1}};}
+    castleWall(K,P,32,20);return {H:26,boss:{u:0,v:0,y:1}};}
    case 'terraces':{K.box(-20,20,0,20,1,3,P.dark);K.box(-20,20,10,20,4,6,P.dark);K.ramp(-2,2,-3,-1,1,3,'v+',P.dark,{base:1});K.ramp(-2,2,7,9,4,6,'v+',P.dark,{base:4});
     for(const u of [-12,0,12])house(K,P,u,-8,4,3,4,{barrel:u===0});for(const u of [-12,12])house(K,P,u,4,4,3,4);
     K.box(-16,16,12,18,6,6,P.floor);for(const u of [-12,12]){K.box(u-4,u+4,12,18,7,7,P.floor);}house(K,P,0,15,6,3,5,{barrel:true});
-    K.barrel(12,4,4,'landmark');return {H:16,boss:{u:0,v:-15,y:1}};}
+    K.barrel(12,4,4,'landmark');castleWall(K,P,26,26);return {H:26,boss:{u:0,v:-15,y:1}};}
    case 'hidden':{for(const [u,v] of [[-10,-8],[10,-8],[0,10]])house(K,P,u,v,4,3,4,{barrel:true});for(const [u,v] of [[-16,6],[16,6],[0,-16],[-18,-16],[18,-16]])tree(K,P,u,v,9,5);
-    return {H:16,boss:{u:0,v:0,y:1}};}
+    castleWall(K,P,24,24);return {H:26,boss:{u:0,v:0,y:1}};}
    default:{ // ruined village
     const slots=[[-14,-12],[0,-14],[14,-12],[-15,4],[15,4],[-6,14],[8,14]];
     slots.forEach(([u,v],i)=>house(K,P,u,v,pick(i*3,3,4),3,pick(i*3+1,4,5),{barrel:i%3===0}));
     K.cyl(0,0,2,1,2,P.alt,1);K.box(0,0,0,0,0,0,P.dark);
-    return {H:10,boss:{u:0,v:-4,y:1},ruin:{from:2,frac:.35,span:6}};
+    castleWall(K,P,24,24);
+    return {H:26,boss:{u:0,v:-4,y:1},ruin:{from:4,frac:.25,span:8}};
    }
   }
  },

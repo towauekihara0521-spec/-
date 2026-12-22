@@ -1,4 +1,4 @@
-import { BlockVolume, BlockPermutation, ItemStack, LiquidType } from '@minecraft/server';
+import { BlockVolume, BlockPermutation, EnchantmentTypes, ItemStack, LiquidType } from '@minecraft/server';
 import { darkDungeonColumn, darkEntranceColumn, DARK_DUNGEON_FLOOR } from './dark_dungeon_plan.js';
 import { claimedRepeatPlan, factoryVariant } from './seeded_repeat_sites.js';
 import { oreColumn } from './ore_distribution.js';
@@ -14,7 +14,7 @@ import { streamPlan } from './terrain_streams.js';
 import { realmPanorama, realmSurface, spectaclePlan, grandStructureTile, cavernHangingPlan, originFacilityPlan, wonderPlan } from './realm_spectacles.js';
 import { createWorldShape } from './realm_world_shape.js';
 import { WATER_LEVEL, FROZEN_REALM, FROZEN_TOP, waterPass } from './realm_hydrology.js';
-import { rollLoot, barrelSlots, wildBarrelGrade } from './realm_loot.js';
+import { rollLoot, rollEnchantedBooks, barrelSlots, wildBarrelGrade } from './realm_loot.js';
 import { ROAD_TOP, ROAD_DECK, ROAD_POST, ROAD_LIGHT } from './realm_roads.js';
 import { LAYER_LIGHT } from './realm_layers.js';
 import { caveInterval, solidIntervals, treeCandidates, scenicPlan, mysteryPlan, realmRelief, skyRoute, skySiteRoute, pondPlan, moonGroveAt, bambooCandidates } from './terrain_features.js';
@@ -109,11 +109,40 @@ export function setupSeededWorlds(ctx){
   return perms.get(t);
  };
  // Seeded barrel goods (realm_loot.js): each barrel rolls its own.
+ function makeEnchantedBook(spec){
+  try{
+   const book=new ItemStack('minecraft:enchanted_book',1);
+   const enc=book.getComponent('minecraft:enchantable');
+   if(!enc)return undefined;
+   const et=EnchantmentTypes?.get?.(spec.id);
+   if(!et)return undefined;
+   const lv=Math.max(1,Math.min(et.maxLevel??spec.level,spec.level));
+   enc.addEnchantment({type:et,level:lv});
+   return book;
+  }catch{
+   try{
+    const book=new ItemStack('minecraft:enchanted_book',1);
+    const enc=book.getComponent('minecraft:enchantable');
+    const et=EnchantmentTypes?.get?.('unbreaking');
+    if(!enc||!et)return undefined;
+    enc.addEnchantment({type:et,level:Math.min(et.maxLevel??2,2)});
+    return book;
+   }catch{return undefined;}
+  }
+ }
  function fillBarrel(d,at,realm,grade,label){
   try{
    const c=d.getBlock(at)?.getComponent('minecraft:inventory')?.container;if(!c)return;
    const rand=i=>hash(at.x+i*131,at.z-i*71,realm,9731+at.y);
-   for(const [slot,id,n] of barrelSlots(rollLoot(realm,grade,rand),rand))c.setItem(slot,new ItemStack(id,n));
+   const items=rollLoot(realm,grade,rand);
+   const used=new Set();
+   for(const [slot,id,n] of barrelSlots(items,rand)){c.setItem(slot,new ItemStack(id,n));used.add(slot);}
+   // 豪華なエンチャント本を空き枠へ追加
+   const books=rollEnchantedBooks(grade,rand);
+   for(const spec of books){
+    const bItem=makeEnchantedBook(spec);if(!bItem)continue;
+    for(let s=0;s<27;s++)if(!used.has(s)){c.setItem(s,bItem);used.add(s);break;}
+   }
   }catch(err){report(label,err);}
  }
  const TOPS=[
@@ -510,19 +539,10 @@ export function setupSeededWorlds(ctx){
   // Supplies are finite and stored in a real barrel, not generated on every
   // interaction. It is placed only inside this freshly preflighted chunk.
   // v2.3.4 野良の樽: まれに構造物級の宝（大遺構級・名所級）が入る。
-  for(const at of adjusted)if(at.cache)try{
-   const c=d.getBlock(at)?.getComponent('minecraft:inventory')?.container;if(!c)continue;
+  for(const at of adjusted)if(at.cache){
    const grade=wildBarrelGrade(hash(cx,cz,realm,7501));
-   if(grade!=='cache'){
-    const rand=i=>hash(at.x+i*131,at.z-i*71,realm,9731+at.y);
-    for(const [slot,id,n] of barrelSlots(rollLoot(realm,grade,rand),rand))c.setItem(slot,new ItemStack(id,n));
-    continue;
-   }
-   const attrs=[[0,3,18],[10,13,16],[2,12],[1,11,19],[4,17],[6,14],[5,8,15],[7,9]][realm];
-   const pick=Math.min(attrs.length-1,Math.floor(hash(cx,cz,realm,743)*attrs.length));
-   c.setItem(0,new ItemStack(ns+`shard_${attrs[pick]}`,2+Math.floor(hash(cx,cz,realm,751)*3)));
-   c.setItem(1,new ItemStack(realm===5?'minecraft:torch':'minecraft:bread',realm===5?4:2));
-  }catch(err){report('探索物資の配置',err);}
+   fillBarrel(d,at,realm,grade,'探索物資の配置');
+  }
  }
  // All blocks are planned before writing. Decorations yield in small batches,
  // recheck the block and nearby players before each write, and never replace
