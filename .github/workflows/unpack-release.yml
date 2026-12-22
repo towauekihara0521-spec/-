@@ -1,0 +1,314 @@
+name: Unpack Release Addons
+
+on:
+  push:
+    branches:
+      - 'arena/c14dee96-repo'
+    paths:
+      - '.github/workflows/unpack-release.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+
+      - name: Download Add_on release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/release_assets
+          gh release download Add_on --repo "${GITHUB_REPOSITORY}" --dir /tmp/release_assets --clobber
+          ls -lh /tmp/release_assets
+
+      - name: Inspect and extract release metadata and text files
+        run: |
+          python3 - <<'PY'
+          import gzip
+          import hashlib
+          import io
+          import json
+          import os
+          import posixpath
+          import shutil
+          import tarfile
+          import zipfile
+          from collections import defaultdict
+          from pathlib import Path
+
+          ASSETS_DIR = Path("/tmp/release_assets")
+          OUT_ROOT = Path("release_extracted")
+          if OUT_ROOT.exists():
+              shutil.rmtree(OUT_ROOT)
+          OUT_ROOT.mkdir(parents=True, exist_ok=True)
+
+          TEXT_EXTS = {
+              ".json", ".js", ".mjs", ".cjs", ".ts", ".jsx", ".tsx",
+              ".lang", ".mcfunction", ".material", ".txt", ".md",
+              ".yml", ".yaml", ".xml", ".toml", ".cfg", ".ini",
+              ".properties", ".csv", ".tsv", ".shader", ".vertex",
+              ".fragment", ".hlsl", ".glsl", ".fsh", ".vsh",
+          }
+          NESTED_ZIP_EXTS = {".mcaddon", ".mcpack", ".mcworld", ".mctemplate", ".zip"}
+
+          MAX_DEPTH = 3
+          MAX_SINGLE_TEXT_BYTES = 2 * 1024 * 1024
+          MAX_SINGLE_NESTED_ZIP_BYTES = 600 * 1024 * 1024
+          MAX_TOTAL_NESTED_ZIP_READ = 2 * 1024 * 1024 * 1024
+          MAX_TAR_UNCOMPRESSED_BYTES = 120 * 1024 * 1024
+          MAX_FILE_COUNT_PER_ARCHIVE = 100000
+
+          def safe_rel(path_str: str) -> str:
+              parts = []
+              for part in path_str.replace("\\", "/").split("/"):
+                  if part in ("", "."):
+                      continue
+                  if part == "..":
+                      continue
+                  parts.append(part)
+              return "/".join(parts)
+
+          def sha256_file(p: Path) -> str:
+              h = hashlib.sha256()
+              with p.open("rb") as f:
+                  for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          def priority_key(item):
+              rel_path, size = item
+              low = rel_path.lower()
+              if low.endswith("manifest.json"):
+                  return (0, size, rel_path)
+              if "/scripts/" in f"/{low}" or low.endswith((".js", ".ts", ".mjs", ".cjs")):
+                  return (1, size, rel_path)
+              if low.endswith(".lang"):
+                  return (2, size, rel_path)
+              if low.endswith(".mcfunction"):
+                  return (3, size, rel_path)
+              if "/entities/" in f"/{low}" or "/items/" in f"/{low}" or "/blocks/" in f"/{low}":
+                  return (4, size, rel_path)
+              return (5, size, rel_path)
+
+          for asset in sorted(ASSETS_DIR.iterdir()):
+              if not asset.is_file():
+                  continue
+              name = asset.name
+              out_dir = OUT_ROOT / name
+              out_dir.mkdir(parents=True, exist_ok=True)
+              asset_size = asset.stat().st_size
+              asset_sha = sha256_file(asset)
+
+              if not zipfile.is_zipfile(asset):
+                  (out_dir / "summary.md").write_text(
+                      f"# {name}\n\nNot a valid zip archive. Size: {asset_size} bytes\nSHA-256: `{asset_sha}`\n",
+                      encoding="utf-8",
+                  )
+                  continue
+
+              filelist_lines = []
+              ext_counts = defaultdict(int)
+              ext_bytes = defaultdict(int)
+              top_entries = set()
+              manifests = []
+              nested_packs = []
+              text_candidates = []  # (rel_path, size, is_priority)
+              nested_read_total = 0
+              file_count = 0
+              total_uncompressed = 0
+              errors = []
+
+              # Extract text blobs lazily by saving archive entry locations or buffering priority/small text
+              tar_path = out_dir / "text_contents.tar.gz"
+              skipped_text = []
+              extracted_text_count = 0
+              extracted_text_bytes = 0
+
+              # First pass: walk archives, record metadata, capture manifests & text into temp dir
+              tmp_text_root = Path(f"/tmp/text_{name}")
+              if tmp_text_root.exists():
+                  shutil.rmtree(tmp_text_root)
+              tmp_text_root.mkdir(parents=True, exist_ok=True)
+
+              def walk_zip(zf: zipfile.ZipFile, prefix: str, depth: int):
+                  nonlocal nested_read_total, file_count, total_uncompressed
+                  for info in zf.infolist():
+                      if info.is_dir():
+                          continue
+                      file_count += 1
+                      if file_count > MAX_FILE_COUNT_PER_ARCHIVE:
+                          errors.append(f"Stopped after {MAX_FILE_COUNT_PER_ARCHIVE} files")
+                          return
+                      inner_clean = safe_rel(info.filename)
+                      if not inner_clean:
+                          continue
+                      rel = f"{prefix}{inner_clean}" if not prefix else f"{prefix}/{inner_clean}"
+                      if depth == 0:
+                          top_entries.add(inner_clean.split("/", 1)[0])
+                      ext = posixpath.splitext(inner_clean.lower())[1] or "(no_ext)"
+                      ext_counts[ext] += 1
+                      ext_bytes[ext] += info.file_size
+                      total_uncompressed += info.file_size
+                      filelist_lines.append(f"{info.file_size}\t{info.compress_size}\t{rel}")
+
+                      if posixpath.basename(inner_clean).lower() == "manifest.json" and info.file_size <= MAX_SINGLE_TEXT_BYTES:
+                          try:
+                              raw = zf.read(info).decode("utf-8-sig", errors="replace")
+                              parsed = None
+                              try:
+                                  parsed = json.loads(raw)
+                              except Exception:
+                                  pass
+                              manifests.append({"path": rel, "parsed": parsed, "raw": raw if parsed is None else None})
+                          except Exception as e:
+                              errors.append(f"manifest read failed for {rel}: {e}")
+
+                      if ext in NESTED_ZIP_EXTS and depth < MAX_DEPTH:
+                          nested_packs.append({"path": rel, "size": info.file_size, "depth": depth + 1})
+                          if info.file_size <= MAX_SINGLE_NESTED_ZIP_BYTES and (nested_read_total + info.file_size) <= MAX_TOTAL_NESTED_ZIP_READ:
+                              nested_read_total += info.file_size
+                              tmp_nested = Path(f"/tmp/nested_{depth}_{file_count}.zip")
+                              try:
+                                  with zf.open(info, "r") as src, tmp_nested.open("wb") as dst:
+                                      shutil.copyfileobj(src, dst, length=1024 * 1024)
+                                  if zipfile.is_zipfile(tmp_nested):
+                                      with zipfile.ZipFile(tmp_nested, "r") as nzf:
+                                          walk_zip(nzf, f"{rel}!", depth + 1)
+                              except Exception as e:
+                                  errors.append(f"nested zip failed for {rel}: {e}")
+                              finally:
+                                  tmp_nested.unlink(missing_ok=True)
+                          else:
+                              errors.append(f"skipped nested zip (size cap): {rel} ({info.file_size} bytes)")
+                          continue
+
+                      if ext in TEXT_EXTS:
+                          if info.file_size <= MAX_SINGLE_TEXT_BYTES:
+                              text_candidates.append((rel, info.file_size))
+                              # Save into tmp dir using safe mapped path (avoid '!' collisions with dirs)
+                              out_file = tmp_text_root / rel.replace("!", "__ZIP__")
+                              if not out_file.exists():
+                                  out_file.parent.mkdir(parents=True, exist_ok=True)
+                                  try:
+                                      with zf.open(info, "r") as src, out_file.open("wb") as dst:
+                                          shutil.copyfileobj(src, dst)
+                                  except Exception as e:
+                                      errors.append(f"text extract failed for {rel}: {e}")
+                          else:
+                              skipped_text.append((rel, info.file_size, "too_large"))
+
+              with zipfile.ZipFile(asset, "r") as zf:
+                  walk_zip(zf, "", 0)
+
+              # Write manifests.json
+              (out_dir / "manifests.json").write_text(
+                  json.dumps(manifests, ensure_ascii=False, indent=2),
+                  encoding="utf-8",
+              )
+
+              # Write filelist.txt.gz (always compact and safe)
+              with gzip.open(out_dir / "filelist.txt.gz", "wt", encoding="utf-8") as gf:
+                  gf.write("uncompressed\tcompressed\tpath\n")
+                  for line in filelist_lines:
+                      gf.write(line + "\n")
+
+              # Build text_contents.tar.gz respecting budget, prioritized
+              text_candidates.sort(key=priority_key)
+              with tarfile.open(tar_path, "w:gz") as tf:
+                  for rel, size in text_candidates:
+                      if extracted_text_bytes + size > MAX_TAR_UNCOMPRESSED_BYTES:
+                          skipped_text.append((rel, size, "budget_exceeded"))
+                          continue
+                      src_file = tmp_text_root / rel.replace("!", "__ZIP__")
+                      if src_file.is_file():
+                          tf.add(src_file, arcname=rel.replace("!", "__ZIP__"))
+                          extracted_text_count += 1
+                          extracted_text_bytes += size
+
+              tar_gz_size = tar_path.stat().st_size if tar_path.exists() else 0
+              shutil.rmtree(tmp_text_root, ignore_errors=True)
+
+              # Write summary.md
+              lines = [
+                  f"# {name}",
+                  "",
+                  f"- Archive size: {asset_size:,} bytes ({asset_size / (1024*1024):.2f} MiB)",
+                  f"- SHA-256: `{asset_sha}`",
+                  f"- Total files (including nested): {file_count:,}",
+                  f"- Total uncompressed bytes: {total_uncompressed:,} ({total_uncompressed / (1024*1024):.2f} MiB)",
+                  f"- Extracted text files: {extracted_text_count:,} ({extracted_text_bytes / (1024*1024):.2f} MiB uncompressed, {tar_gz_size / (1024*1024):.2f} MiB tar.gz)",
+                  f"- Skipped text files: {len(skipped_text):,}",
+                  f"- Top-level entries: {', '.join(sorted(top_entries))}",
+                  "",
+                  "## Nested Packs",
+              ]
+              if nested_packs:
+                  for np in nested_packs:
+                      lines.append(f"- `{np['path']}` ({np['size']:,} bytes, depth {np['depth']})")
+              else:
+                  lines.append("- None")
+
+              lines += ["", "## Manifests"]
+              if manifests:
+                  for m in manifests:
+                      p = m.get("parsed")
+                      lines.append(f"### `{m['path']}`")
+                      if isinstance(p, dict):
+                          hdr = p.get("header", {})
+                          lines.append(f"- name: `{hdr.get('name')}`")
+                          lines.append(f"- description: `{hdr.get('description')}`")
+                          lines.append(f"- version: `{hdr.get('version')}`")
+                          lines.append(f"- uuid: `{hdr.get('uuid')}`")
+                          lines.append(f"- min_engine_version: `{hdr.get('min_engine_version')}`")
+                          mods = p.get("modules", [])
+                          if mods:
+                              lines.append("- modules: " + ", ".join(f"`{mod.get('type')}` ({mod.get('version')})" for mod in mods))
+                          deps = p.get("dependencies", [])
+                          if deps:
+                              lines.append("- dependencies: " + ", ".join(f"`{d.get('module_name') or d.get('uuid')}` ({d.get('version')})" for d in deps))
+                      else:
+                          lines.append("- (failed to parse JSON; see manifests.json)")
+                      lines.append("")
+              else:
+                  lines.append("- None found")
+
+              lines += ["", "## Extensions (by file count)", "", "| Extension | Count | Uncompressed Bytes |", "| --- | ---: | ---: |"]
+              for ext, cnt in sorted(ext_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:40]:
+                  lines.append(f"| `{ext}` | {cnt:,} | {ext_bytes[ext]:,} |")
+
+              if skipped_text:
+                  lines += ["", "## Skipped Text Files (first 50)"]
+                  for rel, size, reason in skipped_text[:50]:
+                      lines.append(f"- `{rel}` ({size:,} bytes, {reason})")
+
+              if errors:
+                  lines += ["", "## Errors"]
+                  for err in errors[:50]:
+                      lines.append(f"- {err}")
+
+              (out_dir / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+          print("=== Output sizes ===")
+          for p in sorted(OUT_ROOT.rglob("*")):
+              if p.is_file():
+                  print(f"{p.stat().st_size:>12}  {p}")
+          PY
+
+      - name: Commit extracted data back to branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add release_extracted
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+            exit 0
+          fi
+          git commit -m "chore: extract Add_on release metadata and text files [skip ci]"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
