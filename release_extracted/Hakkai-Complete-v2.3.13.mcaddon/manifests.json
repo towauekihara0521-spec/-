@@ -1,0 +1,117 @@
+[
+  {
+    "path": "BehaviorPack.mcpack!/manifest.json",
+    "parsed": {
+      "format_version": 2,
+      "header": {
+        "name": "8界風記｜ビヘイビア",
+        "description": "8界風記 完成版 v2.3.13。すべての機能を収録した完成版。八界の冒険、MOBとボス、アクション戦闘と装備、村と工業、戦争まで遊べます。",
+        "uuid": "3bf93d37-1da0-4832-acf2-051c3a37898a",
+        "version": [
+          2,
+          3,
+          13
+        ],
+        "min_engine_version": [
+          1,
+          26,
+          60
+        ]
+      },
+      "modules": [
+        {
+          "type": "data",
+          "uuid": "a9a5e09a-87e6-494e-9277-e475ebb24d01",
+          "version": [
+            2,
+            3,
+            13
+          ]
+        },
+        {
+          "type": "script",
+          "language": "javascript",
+          "uuid": "240e74f2-345c-44ba-a38b-fd5f78d5c242",
+          "version": [
+            2,
+            3,
+            13
+          ],
+          "entry": "scripts/main.js"
+        }
+      ],
+      "dependencies": [
+        {
+          "uuid": "264d2bb6-d9e8-4ed4-9e39-96c2307a7a04",
+          "version": [
+            2,
+            3,
+            13
+          ]
+        },
+        {
+          "module_name": "@minecraft/server",
+          "version": "2.11.0"
+        },
+        {
+          "module_name": "@minecraft/server-ui",
+          "version": "2.3.0"
+        }
+      ]
+    },
+    "raw": null
+  },
+  {
+    "path": "ResourcePack.mcpack!/manifest.json",
+    "parsed": {
+      "format_version": 2,
+      "header": {
+        "name": "8界風記｜リソース",
+        "description": "8界風記 完成版 v2.3.13。すべての機能を収録した完成版。八界の冒険、MOBとボス、アクション戦闘と装備、村と工業、戦争まで遊べます。",
+        "uuid": "264d2bb6-d9e8-4ed4-9e39-96c2307a7a04",
+        "version": [
+          2,
+          3,
+          13
+        ],
+        "min_engine_version": [
+          1,
+          26,
+          60
+        ]
+      },
+      "modules": [
+        {
+          "type": "resources",
+          "uuid": "1708d183-fc56-4516-809c-ffef2b037cb0",
+          "version": [
+            2,
+            3,
+            13
+          ]
+        }
+      ],
+      "capabilities": [
+        "pbr"
+      ],
+      "subpacks": [
+        {
+          "folder_name": "light",
+          "name": "軽量 256px（Switch・メモリ3GB未満）",
+          "memory_tier": 0
+        },
+        {
+          "folder_name": "standard",
+          "name": "標準 512px（スマホ・PS4・Xbox One など）",
+          "memory_tier": 12
+        },
+        {
+          "folder_name": "high",
+          "name": "高画質 原寸（PC など・メモリ8GB以上）",
+          "memory_tier": 32
+        }
+      ]
+    },
+    "raw": null
+  }
+]
