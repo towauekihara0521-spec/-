@@ -30,16 +30,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p /tmp/src_addons
-          echo "Fetching Hakkai-Complete-v2.3.13.mcaddon and Tengai-v2.2.8.mcaddon from releases..."
-          HAKKAI_TAG=$(gh release list --limit 100 --json tagName,assets \
-            --jq '.[] | select(.assets[].name == "Hakkai-Complete-v2.3.13.mcaddon") | .tagName' | head -n 1)
-          TENGAI_TAG=$(gh release list --limit 100 --json tagName,assets \
-            --jq '.[] | select(.assets[].name == "Tengai-v2.2.8.mcaddon") | .tagName' | head -n 1)
-          echo "Found HAKKAI_TAG=$HAKKAI_TAG TENGAI_TAG=$TENGAI_TAG"
-          test -n "$HAKKAI_TAG"
-          test -n "$TENGAI_TAG"
-          gh release download "$HAKKAI_TAG" -p "Hakkai-Complete-v2.3.13.mcaddon" -D /tmp/src_addons
-          gh release download "$TENGAI_TAG" -p "Tengai-v2.2.8.mcaddon" -D /tmp/src_addons
+          gh release download Add_on \
+            -p "Hakkai-Complete-v2.3.13.mcaddon" \
+            -p "Tengai-v2.2.8.mcaddon" \
+            -D /tmp/src_addons \
+            --clobber
           ls -lh /tmp/src_addons
 
       - name: Merge, validate, and package .mcaddon
