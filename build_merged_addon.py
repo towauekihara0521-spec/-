@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Merge Hakkai-Complete-v2.3.13.mcaddon and Tengai-v2.2.8.mcaddon into
-Hakkai-Tengai-Merged-v2.4.1.mcaddon with zero terrain destruction, no terrain
+Hakkai-Tengai-Merged-v2.4.2.mcaddon with zero terrain destruction, no terrain
 protection items, Rift Breach & Skyfall Crystal events, linked difficulty,
 and upgraded custom dimension terrain & structures.
 
@@ -258,7 +258,7 @@ def main():
     ap.add_argument('--hakkai-mcaddon', type=Path)
     ap.add_argument('--tengai-mcaddon', type=Path)
     ap.add_argument('--overlay', type=Path, default=Path(__file__).parent / 'merged_overlay')
-    ap.add_argument('--out', type=Path, default=Path('Hakkai-Tengai-Merged-v2.4.1.mcaddon'))
+    ap.add_argument('--out', type=Path, default=Path('Hakkai-Tengai-Merged-v2.4.2.mcaddon'))
     ap.add_argument('--check-all-js', action='store_true')
     ap.add_argument('--no-zip', action='store_true', help='Skip zipping .mcaddon (for fast local validation)')
     args = ap.parse_args()
@@ -360,8 +360,8 @@ def main():
         # Pack BP & RP into .mcpack inside .mcaddon
         pack_stage = tmp / 'pack_stage'
         pack_stage.mkdir()
-        bp_mcpack = pack_stage / 'Hakkai-Tengai-Merged-v2.4.1-BP.mcpack'
-        rp_mcpack = pack_stage / 'Hakkai-Tengai-Merged-v2.4.1-RP.mcpack'
+        bp_mcpack = pack_stage / 'Hakkai-Tengai-Merged-v2.4.2-BP.mcpack'
+        rp_mcpack = pack_stage / 'Hakkai-Tengai-Merged-v2.4.2-RP.mcpack'
         zip_dir(m_bp, bp_mcpack)
         zip_dir(m_rp, rp_mcpack)
         args.out.parent.mkdir(parents=True, exist_ok=True)

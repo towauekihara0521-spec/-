@@ -1,4 +1,4 @@
-name: Build Merged Addon (Hakkai + Tengai v2.4.1)
+name: Build Merged Addon (Hakkai + Tengai v2.4.2)
 
 on:
   workflow_dispatch:
@@ -43,22 +43,22 @@ jobs:
             --hakkai-mcaddon /tmp/src_addons/Hakkai-Complete-v2.3.13.mcaddon \
             --tengai-mcaddon /tmp/src_addons/Tengai-v2.2.8.mcaddon \
             --overlay merged_overlay \
-            --out /tmp/Hakkai-Tengai-Merged-v2.4.1.mcaddon \
+            --out /tmp/Hakkai-Tengai-Merged-v2.4.2.mcaddon \
             --check-all-js
-          ls -lh /tmp/Hakkai-Tengai-Merged-v2.4.1.mcaddon
+          ls -lh /tmp/Hakkai-Tengai-Merged-v2.4.2.mcaddon
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Hakkai-Tengai-Merged-v2.4.1
-          path: /tmp/Hakkai-Tengai-Merged-v2.4.1.mcaddon
+          name: Hakkai-Tengai-Merged-v2.4.2
+          path: /tmp/Hakkai-Tengai-Merged-v2.4.2.mcaddon
 
-      - name: Publish merged-v2.4.1 release
+      - name: Publish merged-v2.4.2 release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="merged-v2.4.1"
-          NOTES="8界風記 v2.3.13 ＋ 天蓋戦争 v2.2.8 統合版 v2.4.1
+          TAG="merged-v2.4.2"
+          NOTES="8界風記 v2.3.13 ＋ 天蓋戦争 v2.2.8 統合版 v2.4.2
 
           主な変更点:
           - 地形破壊を完全廃止（爆発・隕石・巨獣の大技・侵攻・エンティティのbreak_blocksすべて無効化）
@@ -69,15 +69,15 @@ jobs:
           - 別ディメンションの奈落救済を Y<30 救助から廃止し、全8界で Y<=-70 落下時にその界のスポーン地点へ戻る方式へ変更
           - 守護獣8体（guardian_0〜7）の見た目（minecraft:scale）と当たり判定（collision_box 3x3x3）を大型化
           - 追加ディメンションで生成される村（strongholds town 9種＋outposts 開拓の村）の周囲に幅3マス・高さ15マスの城壁（基礎スカート・矢狭間・胸壁・隅塔・門楼・照明付き）を追加
-          - 八界の自動生成樽を豪華化（実エンチャント本・エンチャント金リンゴ・金リンゴ・ダイヤ・ネザライト素材・不死のトーテム等）
+          - 八界の自動生成樽に明確な等級差を導入（最低ランク cache はパン・鉄・銅・レッドストーン等の素朴な物資、最高ランク relic は不死のトーテム・エンチャント本2〜3冊・各鉱石ブロック・エンチャント金リンゴ・上位アドオン追加装備）
           - 工業ガイド本に初心者向け最短スタート・機械の向き／負荷早見表・トラブル確認チェックリストを追加し導線を整理
           - 風見の帰還石に「最後に死んだ場所へ」ワープ機能を追加（全ディメンション対応）"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" /tmp/Hakkai-Tengai-Merged-v2.4.1.mcaddon --clobber
-            gh release edit "$TAG" --target "${{ github.sha }}" --title "8界風記＋天蓋戦争 統合版 v2.4.1" --notes "$NOTES"
+            gh release upload "$TAG" /tmp/Hakkai-Tengai-Merged-v2.4.2.mcaddon --clobber
+            gh release edit "$TAG" --target "${{ github.sha }}" --title "8界風記＋天蓋戦争 統合版 v2.4.2" --notes "$NOTES"
           else
-            gh release create "$TAG" /tmp/Hakkai-Tengai-Merged-v2.4.1.mcaddon \
+            gh release create "$TAG" /tmp/Hakkai-Tengai-Merged-v2.4.2.mcaddon \
               --target "${{ github.sha }}" \
-              --title "8界風記＋天蓋戦争 統合版 v2.4.1" \
+              --title "8界風記＋天蓋戦争 統合版 v2.4.2" \
               --notes "$NOTES"
           fi
