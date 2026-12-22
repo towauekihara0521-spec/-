@@ -1,0 +1,41 @@
+{
+  "format_version": "1.21.10",
+  "minecraft:entity": {
+    "description": {
+      "identifier": "tengai:cataclysm",
+      "is_spawnable": false,
+      "is_summonable": true,
+      "is_experimental": false
+    },
+    "component_groups": {
+      "tengai:blast": {
+        "minecraft:explode": {
+          "fuse_length": 0.05,
+          "fuse_lit": true,
+          "power": 5,
+          "causes_fire": false,
+          "breaks_blocks": false,
+          "destroy_affected_by_griefing": false
+        }
+      }
+    },
+    "components": {
+      "minecraft:type_family": { "family": ["tengai", "inanimate"] },
+      "minecraft:collision_box": { "width": 0.1, "height": 0.1 },
+      "minecraft:health": { "value": 1000, "max": 1000 },
+      "minecraft:damage_sensor": {
+        "triggers": { "cause": "all", "deals_damage": "no" }
+      },
+      "minecraft:physics": { "has_gravity": false, "has_collision": false },
+      "minecraft:pushable": { "is_pushable": false, "is_pushable_by_piston": false },
+      "minecraft:timer": {
+        "time": 0.05,
+        "looping": false,
+        "time_down_event": { "event": "tengai:go" }
+      }
+    },
+    "events": {
+      "tengai:go": { "add": { "component_groups": ["tengai:blast"] } }
+    }
+  }
+}

@@ -1,0 +1,82 @@
+name: Build Merged Addon (Hakkai + Tengai v2.4.0)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - arena/c14dee96-repo
+    paths:
+      - 'build_merged_addon.py'
+      - 'merged_overlay/**'
+      - '.github/workflows/build-merged-addon.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js & Python
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Download source .mcaddon releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/src_addons
+          echo "Fetching Hakkai-Complete-v2.3.13.mcaddon and Tengai-v2.2.8.mcaddon from releases..."
+          HAKKAI_TAG=$(gh release list --limit 100 --json tagName,assets \
+            --jq '.[] | select(.assets[].name == "Hakkai-Complete-v2.3.13.mcaddon") | .tagName' | head -n 1)
+          TENGAI_TAG=$(gh release list --limit 100 --json tagName,assets \
+            --jq '.[] | select(.assets[].name == "Tengai-v2.2.8.mcaddon") | .tagName' | head -n 1)
+          echo "Found HAKKAI_TAG=$HAKKAI_TAG TENGAI_TAG=$TENGAI_TAG"
+          test -n "$HAKKAI_TAG"
+          test -n "$TENGAI_TAG"
+          gh release download "$HAKKAI_TAG" -p "Hakkai-Complete-v2.3.13.mcaddon" -D /tmp/src_addons
+          gh release download "$TENGAI_TAG" -p "Tengai-v2.2.8.mcaddon" -D /tmp/src_addons
+          ls -lh /tmp/src_addons
+
+      - name: Merge, validate, and package .mcaddon
+        run: |
+          python3 build_merged_addon.py \
+            --hakkai-mcaddon /tmp/src_addons/Hakkai-Complete-v2.3.13.mcaddon \
+            --tengai-mcaddon /tmp/src_addons/Tengai-v2.2.8.mcaddon \
+            --overlay merged_overlay \
+            --out /tmp/Hakkai-Tengai-Merged-v2.4.0.mcaddon \
+            --check-all-js
+          ls -lh /tmp/Hakkai-Tengai-Merged-v2.4.0.mcaddon
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hakkai-Tengai-Merged-v2.4.0
+          path: /tmp/Hakkai-Tengai-Merged-v2.4.0.mcaddon
+
+      - name: Publish merged-v2.4.0 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="merged-v2.4.0"
+          NOTES="8界風記 v2.3.13 ＋ 天蓋戦争 v2.2.8 統合版 v2.4.0
+
+          主な変更点:
+          - 地形破壊を完全廃止（爆発・隕石・巨獣の大技・侵攻・エンティティのbreak_blocksすべて無効化）
+          - 地形保護系5アイテム（結界石・大結界の柱・天守の要石・天鎮めの灯・結界の縄張り図）を削除
+          - 代替イベントとして「裂け目の襲撃」（連続撃破ボーナス倍率）・「天落の結晶」を追加
+          - 天蓋戦争の敵火力・報酬を八界風記の難易度モード（旅路・練達・終幕）と連動させ再調整（ENEMY_DAMAGE_SCALE: 0.1 -> 0.45）
+          - カスタム次元8界の地形起伏・地層・全8界の多層樹木・地表ディテール・遺跡土台・拠点のステンドグラスと風化表現・浮き防止の基礎スカートを刷新"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" /tmp/Hakkai-Tengai-Merged-v2.4.0.mcaddon --clobber
+            gh release edit "$TAG" --target "${{ github.sha }}" --title "8界風記＋天蓋戦争 統合版 v2.4.0" --notes "$NOTES"
+          else
+            gh release create "$TAG" /tmp/Hakkai-Tengai-Merged-v2.4.0.mcaddon \
+              --target "${{ github.sha }}" \
+              --title "8界風記＋天蓋戦争 統合版 v2.4.0" \
+              --notes "$NOTES"
+          fi
